@@ -20,6 +20,7 @@ from openai_service import OpenAIService, openai_service
 from auth import verify_jwt
 from settings import settings
 from prompt_capture import submit_prompt_capture
+from context_blocking import add_completion_report, add_stream_report, filter_context
 from request_transforms import (
     extract_prompt_capture,
     apply_system_extension_tag_transform,
@@ -512,6 +513,7 @@ async def chat_completions_proxy(request: Request):
         raise HTTPException(400, "JSON body must be an object")
 
     upstream_key = verify_proxy_api_key(request)
+    payload, context_report = filter_context(payload)
     payload = apply_system_extension_tag_transform(payload)
     payload, capture_requested, system_messages = extract_prompt_capture(payload)
     model = str(payload.get("model") or "")
@@ -557,8 +559,11 @@ async def chat_completions_proxy(request: Request):
                     headers=headers,
                     json=transformed_payload,
                 )
+                content = upstream_response.content
+                if context_report and upstream_response.is_success:
+                    content = add_completion_report(content, context_report)
                 return Response(
-                    content=upstream_response.content,
+                    content=content,
                     status_code=upstream_response.status_code,
                     media_type=upstream_response.headers.get("content-type"),
                 )
@@ -571,11 +576,16 @@ async def chat_completions_proxy(request: Request):
             json=transformed_payload,
         )
         upstream_response = await client.send(upstream_request, stream=True)
+        media_type = upstream_response.headers.get("content-type", "text/event-stream")
 
         async def stream_bytes():
             try:
                 try:
-                    async for chunk in upstream_response.aiter_bytes():
+                    chunks = upstream_response.aiter_bytes()
+                    if (context_report and upstream_response.is_success
+                            and media_type.split(";", 1)[0].strip().lower() == "text/event-stream"):
+                        chunks = add_stream_report(chunks, context_report)
+                    async for chunk in chunks:
                         if chunk:
                             yield chunk
                 except httpx.ReadError:
@@ -589,7 +599,7 @@ async def chat_completions_proxy(request: Request):
         return StreamingResponse(
             stream_bytes(),
             status_code=upstream_response.status_code,
-            media_type=upstream_response.headers.get("content-type", "text/event-stream"),
+            media_type=media_type,
         )
     except httpx.HTTPError as e:
         log.error("Chat completions passthrough failed: %s", e)

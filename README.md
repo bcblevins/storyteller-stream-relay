@@ -205,6 +205,27 @@ curl -N \
   http://localhost:8000/mock/v1/chat/completions
 ```
 
+## External context blocking
+
+On `POST /v1/chat/completions`, put `<block-context/>` or `<block-context />`
+in any message's text to remove every complete `<context>...</context>` block
+from the request, including earlier messages. Tags are case-sensitive. Each block
+must begin and end in a single string or standard text content part. Leave a
+block open and its unmatched opening tag and text are kept. Nested complete
+blocks each count toward the total.
+
+The relay removes the switch and blocks before processing system extensions or
+capturing the system prompt. It appends a report to each textual assistant reply,
+in both regular and streaming completions. The message positions are 1-based
+and refer to the original request. A switch with no matching blocks reports zero.
+
+```text
+<blocked-context>Removed 3 context blocks: 2 from message 1 (system), 1 from message 4 (user).</blocked-context>
+```
+
+The relay strips these reports from incoming message text even when the next
+request omits the switch.
+
 ## External system extensions
 
 On `POST /v1/chat/completions`, the first complete, case-sensitive
@@ -221,9 +242,10 @@ single string or standard text content part; attributes, nested extension tags,
 and cross-part blocks are unsupported. An unclosed block is left untouched.
 Unsupported last-system content is left unchanged rather than overwritten.
 
-The external transformation order is system extension, capture, injection,
-thinking, then provider mapping. Captures therefore include the extended system
-text, and an optional capture `user` replacement applies to the extension too.
+The external transformation order is context filtering, system extension,
+capture, preset selection, injection, thinking, then provider mapping. Captures
+therefore include the extended system text, and an optional capture `user`
+replacement applies to the extension too.
 Existing injection and thinking behavior runs afterward. Application `/v1/stream` requests do not process system extensions.
 
 ## External system prompt capture
