@@ -611,13 +611,12 @@ def apply_system_thinking_tag_transform(payload: dict[str, Any], config: Transfo
 _SYSTEM_EXTENSION_BLOCK = re.compile(r"<system-extension>(.*?)</system-extension>", re.DOTALL)
 
 
-def apply_system_extension_tag_transform(payload: dict[str, Any]) -> dict[str, Any]:
-    """Move the first complete external extension block to the end of system text."""
-    out = dict(payload)
-    messages = payload.get("messages")
-    if not isinstance(messages, list):
-        return out
+_USER_PREPEND_BLOCK = re.compile(r"<user-prepend>(.*?)</user-prepend>", re.DOTALL)
 
+
+def _extract_first_block(
+    messages: list[Any], pattern: re.Pattern[str], opening_tag: str
+) -> tuple[list[Any], int, str] | None:
     selected = None
     for message_index, message in enumerate(messages):
         if not isinstance(message, dict):
@@ -633,7 +632,7 @@ def apply_system_extension_tag_transform(payload: dict[str, Any]) -> dict[str, A
         else:
             continue
         for part_index, text in candidates:
-            match = _SYSTEM_EXTENSION_BLOCK.search(text)
+            match = pattern.search(text)
             if match:
                 selected = (message_index, part_index, text, match)
                 break
@@ -641,17 +640,11 @@ def apply_system_extension_tag_transform(payload: dict[str, Any]) -> dict[str, A
             break
 
     if selected is None:
-        return out
+        return None
     message_index, part_index, text, match = selected
     extension = match.group(1)
-    if "<system-extension>" in extension:
-        return out
-    system_index = next((index for index in range(len(messages) - 1, -1, -1)
-                         if isinstance(messages[index], dict) and messages[index].get("role") == "system"), None)
-    if extension.strip() and system_index is not None and not isinstance(messages[system_index].get("content"), (str, list)):
-        # Do not discard the extension or overwrite unsupported system content.
-        return out
-
+    if opening_tag in extension:
+        return None
     updated_messages = list(messages)
     source_message = messages[message_index]
     cleaned = text[:match.start()] + text[match.end():]
@@ -661,6 +654,40 @@ def apply_system_extension_tag_transform(payload: dict[str, Any]) -> dict[str, A
         cleaned_content = list(source_message["content"])
         cleaned_content[part_index] = {**cleaned_content[part_index], "text": cleaned}
     updated_messages[message_index] = {**source_message, "content": cleaned_content}
+
+    return updated_messages, message_index, extension
+
+
+def apply_user_prepend_tag_transform(payload: dict[str, Any]) -> dict[str, Any]:
+    """Insert the first user-prepend block immediately before its source."""
+    messages = payload.get("messages")
+    if not isinstance(messages, list):
+        return dict(payload)
+    extracted = _extract_first_block(messages, _USER_PREPEND_BLOCK, "<user-prepend>")
+    if extracted is None:
+        return dict(payload)
+    updated_messages, index, content = extracted
+    if content.strip():
+        updated_messages.insert(index, {"role": "user", "content": content})
+    return {**payload, "messages": updated_messages}
+
+
+def apply_system_extension_tag_transform(payload: dict[str, Any]) -> dict[str, Any]:
+    """Move the first complete external extension block to the end of system text."""
+    out = dict(payload)
+    messages = payload.get("messages")
+    if not isinstance(messages, list):
+        return out
+
+    extracted = _extract_first_block(messages, _SYSTEM_EXTENSION_BLOCK, "<system-extension>")
+    if extracted is None:
+        return out
+    updated_messages, _, extension = extracted
+    system_index = next((index for index in range(len(messages) - 1, -1, -1)
+                         if isinstance(messages[index], dict) and messages[index].get("role") == "system"), None)
+    if extension.strip() and system_index is not None and not isinstance(messages[system_index].get("content"), (str, list)):
+        # Do not discard the extension or overwrite unsupported system content.
+        return out
 
     if extension.strip():
         if system_index is None:

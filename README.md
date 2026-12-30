@@ -243,10 +243,19 @@ and cross-part blocks are unsupported. An unclosed block is left untouched.
 Unsupported last-system content is left unchanged rather than overwritten.
 
 The external transformation order is context filtering, system extension,
-capture, preset selection, injection, thinking, then provider mapping. Captures
+user prepend, capture, preset selection, injection, thinking, then provider mapping. Captures
 therefore include the extended system text, and an optional capture `user`
 replacement applies to the extension too.
 Existing injection and thinking behavior runs afterward. Application `/v1/stream` requests do not process system extensions.
+
+## External user prepend
+
+On `POST /v1/chat/completions`, `<user-prepend>Winter</user-prepend>I enter.`
+in a user message produces two consecutive user messages containing `Winter`
+and `I enter.` in that order. The relay inserts the new user message immediately
+before the source, regardless of its role, and preserves the source metadata.
+The same first-block, whitespace and text-part rules apply as for system
+extensions. A whitespace-only body removes the block without inserting a message.
 
 ## External system prompt capture
 

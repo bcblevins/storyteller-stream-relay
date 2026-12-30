@@ -24,6 +24,7 @@ from context_blocking import add_completion_report, add_stream_report, filter_co
 from request_transforms import (
     extract_prompt_capture,
     apply_system_extension_tag_transform,
+    apply_user_prepend_tag_transform,
     TransformConfig,
     apply_provider_request_transforms,
     apply_openrouter_preset_tag_transform,
@@ -515,6 +516,7 @@ async def chat_completions_proxy(request: Request):
     upstream_key = verify_proxy_api_key(request)
     payload, context_report = filter_context(payload)
     payload = apply_system_extension_tag_transform(payload)
+    payload = apply_user_prepend_tag_transform(payload)
     payload, capture_requested, system_messages = extract_prompt_capture(payload)
     model = str(payload.get("model") or "")
     if capture_requested:

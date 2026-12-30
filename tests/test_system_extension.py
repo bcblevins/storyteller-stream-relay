@@ -8,7 +8,33 @@ from fastapi import HTTPException
 from starlette.requests import Request
 
 import app as relay_app
-from request_transforms import TransformConfig, apply_system_extension_tag_transform
+from request_transforms import TransformConfig, apply_system_extension_tag_transform, apply_user_prepend_tag_transform
+
+
+class UserPrependTests(unittest.TestCase):
+    def test_multipart_insertion_preserves_source_and_later_blocks(self):
+        image = {"type": "image_url", "image_url": {"url": "image"}}
+        later = {"role": "user", "content": "<user-prepend>later</user-prepend>"}
+        source = {"role": "assistant", "name": "guide", "content": [
+            image, {"type": "text", "text": "a<user-prepend>  one\ntwo </user-prepend>b"}]}
+        payload = {"messages": [later.copy(), source, later]}
+        payload["messages"][0]["content"] = "start"
+        original = deepcopy(payload)
+        result = apply_user_prepend_tag_transform(payload)
+        self.assertEqual(payload, original)
+        self.assertEqual(result["messages"], [
+            original["messages"][0], {"role": "user", "content": "  one\ntwo "},
+            {**source, "content": [image, {"type": "text", "text": "ab"}]}, later])
+
+    def test_empty_and_malformed_blocks(self):
+        for text, expected in [
+            ("<user-prepend> \n</user-prepend>go", "go"),
+            ("<user-prepend>open", "<user-prepend>open"),
+            ("<user-prepend><user-prepend>x</user-prepend></user-prepend>", None),
+        ]:
+            payload = {"messages": [{"role": "user", "content": text}]}
+            self.assertEqual(apply_user_prepend_tag_transform(payload),
+                             {"messages": [{"role": "user", "content": expected or text}]})
 
 
 class SystemExtensionTransformTests(unittest.TestCase):
@@ -137,6 +163,14 @@ class SystemExtensionEndpointTests(unittest.IsolatedAsyncioTestCase):
             else:
                 self.assertEqual(json.loads(response.body), {"answer": "ok"})
         return forwarded[0], submit
+
+    async def test_user_prepend_on_first_turn(self):
+        for stream in (False, True):
+            forwarded, submit = await self.forward({"stream": stream, "messages": [
+                {"role": "user", "content": "<user-prepend>Winter</user-prepend>I enter."}]})
+            self.assertEqual(forwarded["messages"], [
+                {"role": "user", "content": "Winter"}, {"role": "user", "content": "I enter."}])
+            submit.assert_not_awaited()
 
     async def test_extension_precedes_capture_macro_injection_thinking_and_provider_mapping(self):
         extension = "Eryndor speaks.<injection>extra Eryndor</injection><thinking>off</thinking>"
