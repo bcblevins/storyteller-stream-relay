@@ -65,6 +65,7 @@ class ConversationStreamTests(unittest.IsolatedAsyncioTestCase):
             {"reasoning": "thinking"},
             {"content": "Once "},
             {"content": "upon a time"},
+            {"finish_reason": "stop", "native_finish_reason": "STOP"},
         ])
 
         self.assertEqual([event["event"] for event in events], ["reasoning", "token", "token", "done"])
@@ -73,6 +74,22 @@ class ConversationStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(done_payload, {})
         self.assertEqual(forwarded["messages"], [{"role": "user", "content": "Tell me a story."}])
         rest_post_mock.assert_not_awaited()
+
+    async def test_empty_plain_reply_preserves_only_available_finish_codes(self):
+        for chunks, codes in [
+            ([], {}),
+            ([{"finish_reason": "stop"}], {"finish_reason": "stop"}),
+            ([{"reasoning": "Thinking"}, {"finish_reason": "length"}, {"native_finish_reason": "MAX_TOKENS"}],
+             {"finish_reason": "length", "native_finish_reason": "MAX_TOKENS"}),
+            ([{"content": " \n"}, {"finish_reason": "content_filter", "native_finish_reason": "SAFETY"}],
+             {"finish_reason": "content_filter", "native_finish_reason": "SAFETY"}),
+        ]:
+            with self.subTest(codes=codes):
+                events, _, _, _ = await self._run_stream(chunks)
+                terminals = [event for event in events if event["event"] in ("error", "done")]
+                self.assertEqual(terminals, [events[-1]])
+                self.assertEqual(events[-1]["event"], "done")
+                self.assertEqual(json.loads(events[-1]["data"]), codes)
 
     async def test_plain_turn_forwards_effort_and_omits_the_default_override(self):
         bot = {"access_path": "https://openrouter.ai/api/v1", "model": "openrouter/auto"}

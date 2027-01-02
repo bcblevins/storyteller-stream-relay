@@ -439,7 +439,9 @@ async def _stream_conversation(request: Request, payload: dict):
     )
 
     async def event_gen():
-        buffer = []
+        token_count = 0
+        has_text = False
+        finish_codes = {}
         ping_interval = 15
         last_ping = time.time()
         aborted = False
@@ -465,13 +467,17 @@ async def _stream_conversation(request: Request, payload: dict):
                     yield {"event": "error", "data": json.dumps({"error": chunk["error"]})}
                     break
 
+                for field in ("finish_reason", "native_finish_reason"):
+                    if chunk.get(field):
+                        finish_codes[field] = chunk[field]
                 content_chunk = chunk.get("content")
                 reasoning_chunk = chunk.get("reasoning")
                 if reasoning_chunk:
                     yield {"event": "reasoning", "data": reasoning_chunk}
 
                 if content_chunk:
-                    buffer.append(content_chunk)
+                    token_count += 1
+                    has_text = has_text or bool(content_chunk.strip())
                     yield {"event": "token", "data": content_chunk}
 
                 if time.time() - last_ping > ping_interval:
@@ -482,12 +488,12 @@ async def _stream_conversation(request: Request, payload: dict):
             log.error("OpenAI streaming exception: %s", e)
             yield {"event": "error", "data": json.dumps({"error": str(e)})}
         finally:
-            log.info("Stream complete - stream_id: %s, tokens: %d, aborted: %s", stream_id, len(buffer), aborted)
+            log.info("Stream complete - stream_id: %s, tokens: %d, aborted: %s", stream_id, token_count, aborted)
 
             # Exactly one terminal event: an error already ended the stream, and
             # a disconnected client gets nothing.
             if not aborted and not stream_failed:
-                yield {"event": "done", "data": json.dumps({})}
+                yield {"event": "done", "data": json.dumps({} if has_text else finish_codes)}
 
     return EventSourceResponse(event_gen(), ping=10, media_type="text/event-stream")
 

@@ -56,6 +56,11 @@ Requests without the opt-in retain the existing `token`, `reasoning`,
 still allows only one returned call and reports `awaiting_tool_approval`; new
 callers should use the protocol above. No path writes application data.
 
+For a plain text stream that ends without non-whitespace content, the
+`done` object includes `finish_reason` and `native_finish_reason` when
+the provider supplies them. Clients decide how to handle an empty reply.
+Plain streams with text still end with `done` and `{}`.
+
 ## 🛠️ Tech Stack
 
 * **Framework:** Python FastAPI

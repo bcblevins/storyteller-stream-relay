@@ -37,6 +37,33 @@ class _FakeClient:
 
 
 class OpenAIServiceReasoningTests(unittest.IsolatedAsyncioTestCase):
+    async def test_plain_stream_reads_finish_codes_from_sdk_chunks_without_duplicating_deltas(self):
+        def handle(request):
+            frames = []
+            for choice in [
+                {"delta": {"role": "assistant", "reasoning": "Thinking"}, "finish_reason": None},
+                {"delta": {"content": " "}, "finish_reason": "length", "native_finish_reason": "MAX_TOKENS"},
+            ]:
+                event = {"id": "test", "object": "chat.completion.chunk", "created": 0, "model": "model",
+                         "choices": [{"index": 0, **choice}]}
+                frames.append(f"data: {json.dumps(event)}\n\n")
+            return httpx.Response(200, headers={"content-type": "text/event-stream"},
+                                  content="".join(frames) + "data: [DONE]\n\n")
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
+            async with AsyncOpenAI(api_key="test", base_url="https://example.invalid/v1", http_client=http) as client:
+                service = OpenAIService()
+                service.initialized = True
+                service.client = client
+                events = [event async for event in service.create_chat_completion_stream(
+                    messages=[{"role": "user", "content": "Hi"}],
+                )]
+        self.assertCountEqual(events, [
+            {"reasoning": "Thinking", "error": None},
+            {"content": " ", "error": None},
+            {"finish_reason": "length", "native_finish_reason": "MAX_TOKENS"},
+        ])
+
     async def test_sdk_serializes_structured_output_and_provider_preferences_into_the_http_body(self):
         response_format = {"type": "json_schema", "json_schema": {
             "name": "entry", "strict": True, "schema": {"type": "object"},

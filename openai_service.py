@@ -125,7 +125,6 @@ class OpenAIService:
             Dictionary with content chunks or error information
         """
         self._ensure_initialized()
-        count = 0
         try:
             async with self.client.chat.completions.stream(**_chat_completion_kwargs(
                 model=model,
@@ -134,10 +133,20 @@ class OpenAIService:
                 max_tokens=max_tokens,
                 **kwargs
             )) as stream:
-                count = 0
                 async for event in stream:
                     et = getattr(event, "type", None)
-                    count+=1
+                    # The SDK exposes finish codes on the raw chunk, separate
+                    # from content.delta. Never emit the chunk itself.
+                    choices = getattr(getattr(event, "chunk", event), "choices", None)
+                    if choices:
+                        codes = {}
+                        for field in ("finish_reason", "native_finish_reason"):
+                            code = getattr(choices[0], field, None)
+                            if isinstance(code, str) and code.strip():
+                                codes[field] = code.strip()
+                        if codes:
+                            yield codes
+
                     reasoning = self._extract_reasoning_delta(event)
                     if reasoning:
                         yield {"reasoning": reasoning, "error": None}
